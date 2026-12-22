@@ -1,0 +1,51 @@
+name: Sync upstream
+
+# 每个整点自动把 G1oow/SubBoost-Worker-Lite 的 main 合并进本仓库 main，保持镜像不过夜。
+# 合并用普通 merge 提交（本仓库允许有自己的提交，如本 workflow 自身）。
+# 若上游与本仓库冲突，合并中止、任务失败告警，不会留下半截状态。
+# 手动触发：Actions → Sync upstream → Run workflow。
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Merge upstream/main into main
+        env:
+          UPSTREAM: https://github.com/G1oow/SubBoost-Worker-Lite.git
+        run: |
+          set -euo pipefail
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git remote add upstream "$UPSTREAM"
+          git fetch -q origin main
+          git fetch -q --tags upstream
+          git checkout -q -B main origin/main
+          upstream_sha=$(git rev-parse upstream/main)
+          if git merge-base --is-ancestor "$upstream_sha" HEAD; then
+            echo "已包含上游 main（$upstream_sha），无需同步"
+          else
+            if ! git merge --no-edit -m "Merge upstream main ($upstream_sha)" upstream/main; then
+              echo "::error::与上游 main 合并冲突，已中止；请本地解决后手动推送"
+              git merge --abort || true
+              exit 1
+            fi
+            git push origin HEAD:refs/heads/main
+            echo "已合并上游 main：$upstream_sha"
+          fi
+          # 顺带把上游新标签推到本仓库
+          git push -q origin "refs/tags/*:refs/tags/*" || echo "标签同步跳过"
